@@ -1,0 +1,193 @@
+index idx_active_seats_expires
+CREATE INDEX idx_active_seats_expires ON active_seats(expires_at)
+;;
+index idx_artifacts_cat_del
+CREATE INDEX idx_artifacts_cat_del ON artifacts(category, is_deleted)
+;;
+index idx_artifacts_mtime
+CREATE INDEX idx_artifacts_mtime ON artifacts(mtime DESC)
+;;
+index idx_artifacts_sha256
+CREATE INDEX idx_artifacts_sha256 ON artifacts(sha256)
+;;
+index idx_epistemic_after
+CREATE INDEX idx_epistemic_after ON epistemic_deltas(after_session)
+;;
+index idx_epistemic_anchor
+CREATE INDEX idx_epistemic_anchor ON epistemic_deltas(anchor_id)
+;;
+index idx_epistemic_before
+CREATE INDEX idx_epistemic_before ON epistemic_deltas(before_session)
+;;
+index idx_kg_edges_obj
+CREATE INDEX idx_kg_edges_obj ON kg_edges(object_id, predicate, valid_until)
+;;
+index idx_kg_edges_subj
+CREATE INDEX idx_kg_edges_subj ON kg_edges(subject_id, predicate, valid_until)
+;;
+index idx_kg_entities_type
+CREATE INDEX idx_kg_entities_type ON kg_entities(entity_type)
+;;
+index idx_pitfalls_anchor
+CREATE INDEX idx_pitfalls_anchor ON pitfalls(target_anchor)
+;;
+index idx_pitfalls_cat
+CREATE INDEX idx_pitfalls_cat ON pitfalls(category, blocking)
+;;
+index idx_pitfalls_project
+CREATE INDEX idx_pitfalls_project ON pitfalls(project)
+;;
+table active_seats
+CREATE TABLE active_seats (
+    seat_id TEXT PRIMARY KEY,
+    agent TEXT NOT NULL,
+    pid INTEGER NOT NULL DEFAULT 0,
+    cwd TEXT NOT NULL DEFAULT '',
+    project TEXT NOT NULL DEFAULT '',
+    task TEXT NOT NULL DEFAULT '',
+    target_files TEXT NOT NULL DEFAULT '',
+    started_at INTEGER NOT NULL DEFAULT (unixepoch()),
+    expires_at INTEGER NOT NULL DEFAULT 0
+)
+;;
+table artifacts
+CREATE TABLE artifacts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    rel_path TEXT NOT NULL UNIQUE,
+    file_name TEXT NOT NULL,
+    extension TEXT NOT NULL,
+    category TEXT NOT NULL,
+    size_bytes INTEGER NOT NULL,
+    sha256 TEXT NOT NULL,
+    mtime REAL NOT NULL,
+    title TEXT,
+    summary TEXT,
+    tags TEXT DEFAULT '[]',
+    word_count INTEGER DEFAULT 0,
+    is_deleted INTEGER DEFAULT 0,
+    created_at INTEGER NOT NULL DEFAULT (unixepoch()),
+    updated_at INTEGER NOT NULL DEFAULT (unixepoch())
+)
+;;
+table artifacts_fts
+CREATE VIRTUAL TABLE artifacts_fts USING fts5(
+    rel_path,
+    file_name,
+    category,
+    title,
+    tags,
+    summary,
+    body_content,
+    tokenize = 'porter unicode61 remove_diacritics 2'
+)
+;;
+table embeddings_cache
+CREATE TABLE embeddings_cache (
+    entity_key TEXT PRIMARY KEY,
+    content_hash INTEGER NOT NULL,
+    dim INTEGER NOT NULL,
+    vec BLOB NOT NULL
+)
+;;
+table epistemic_deltas
+CREATE TABLE epistemic_deltas (
+    delta_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    anchor_type TEXT NOT NULL,
+    anchor_id TEXT NOT NULL,
+    delta_type TEXT NOT NULL,
+    before_agent TEXT NOT NULL DEFAULT '',
+    after_agent TEXT NOT NULL DEFAULT '',
+    before_session TEXT NOT NULL DEFAULT '',
+    after_session TEXT NOT NULL DEFAULT '',
+    before_timestamp TEXT NOT NULL DEFAULT '',
+    after_timestamp TEXT NOT NULL DEFAULT '',
+    after_state TEXT NOT NULL DEFAULT '',
+    before_quote TEXT NOT NULL DEFAULT '',
+    after_quote TEXT NOT NULL DEFAULT '',
+    UNIQUE(anchor_id, before_session, after_session, delta_type)
+)
+;;
+table harvest_meta
+CREATE TABLE harvest_meta (
+    source_key TEXT PRIMARY KEY,
+    mtime INTEGER NOT NULL
+)
+;;
+table kg_edges
+CREATE TABLE kg_edges (
+    edge_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    subject_id TEXT NOT NULL REFERENCES kg_entities(entity_id) ON DELETE CASCADE,
+    predicate TEXT NOT NULL,
+    object_id TEXT NOT NULL REFERENCES kg_entities(entity_id) ON DELETE CASCADE,
+    weight REAL DEFAULT 1.0,
+    source_ref TEXT,
+    valid_from INTEGER NOT NULL DEFAULT (unixepoch()),
+    valid_until INTEGER NOT NULL DEFAULT 2147483647,
+    system_from INTEGER NOT NULL DEFAULT (unixepoch()),
+    system_until INTEGER NOT NULL DEFAULT 2147483647,
+    UNIQUE(subject_id, predicate, object_id, valid_until)
+)
+;;
+table kg_entities
+CREATE TABLE kg_entities (
+    entity_id TEXT PRIMARY KEY,
+    entity_type TEXT NOT NULL,
+    name TEXT NOT NULL,
+    summary TEXT,
+    attributes JSON DEFAULT '{}',
+    created_at INTEGER NOT NULL DEFAULT (unixepoch()),
+    updated_at INTEGER NOT NULL DEFAULT (unixepoch())
+)
+;;
+table pitfalls
+CREATE TABLE pitfalls (
+    pitfall_id TEXT PRIMARY KEY,
+    title TEXT NOT NULL,
+    category TEXT NOT NULL,
+    blocking INTEGER NOT NULL DEFAULT 1,
+    target_anchor TEXT NOT NULL DEFAULT '',
+    failure_point TEXT NOT NULL DEFAULT '',
+    why_not_retry TEXT NOT NULL DEFAULT '',
+    project TEXT NOT NULL DEFAULT ''
+)
+;;
+table sync_meta
+CREATE TABLE sync_meta (
+    key TEXT PRIMARY KEY,
+    val_int INTEGER NOT NULL DEFAULT 0
+)
+;;
+table transcript_attestations
+CREATE TABLE transcript_attestations (
+    rel_path TEXT PRIMARY KEY,
+    size_bytes INTEGER NOT NULL,
+    sha256 TEXT NOT NULL,
+    attested_at INTEGER NOT NULL DEFAULT (unixepoch())
+)
+;;
+table transcript_audit_meta
+CREATE TABLE transcript_audit_meta (
+    conv_id TEXT PRIMARY KEY,
+    mtime INTEGER NOT NULL
+)
+;;
+view v_map
+CREATE VIEW v_map AS
+SELECT
+    (SELECT COUNT(*) FROM artifacts WHERE is_deleted = 0) AS active_files,
+    (SELECT COUNT(*) FROM kg_entities) AS kg_nodes,
+    (SELECT COUNT(*) FROM kg_edges WHERE valid_until = 2147483647) AS active_kg_edges
+;;
+view v_recent
+CREATE VIEW v_recent AS
+SELECT
+    datetime(mtime, 'unixepoch', 'localtime') AS modified_local,
+    category,
+    rel_path,
+    title,
+    size_bytes
+FROM artifacts
+WHERE is_deleted = 0
+ORDER BY mtime DESC
+LIMIT 20
+;;

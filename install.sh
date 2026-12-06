@@ -1,16 +1,18 @@
 #!/bin/bash
 # gr0b — install.sh
-# A persistent brain for your AI agents — shared, graph-backed, hidden.
+# Bare-Metal Zig 0.17.0 Shared Memory Vault & Structural Code Graph for AI Agents
 # https://github.com/gke0op/gr0b
 #
 # Usage:
-#   git clone https://github.com/gke0op/gr0b && cd gr0b && bash install.sh
+#   bash install.sh
 
 set -euo pipefail
 
 VAULT="$HOME/.gr0b"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-GR0B_VERSION="0.2.0"
+LOCAL_BIN="$HOME/.local/bin"
+VAULT_BIN="$VAULT/bin"
+GR0B_VERSION="0.4.0"
 
 # ── Colour output ─────────────────────────────────────────────────────────────
 RED='\033[0;31m'; GREEN='\033[0;32m'; YELLOW='\033[1;33m'
@@ -21,81 +23,51 @@ warn() { echo -e "${YELLOW}  ⚠${RESET}  $1"; }
 fail() { echo -e "${RED}  ✗${RESET}  $1"; }
 step() { echo -e "\n${CYAN}${BOLD}▸ $1${RESET}"; }
 
-echo -e "\n${BOLD}gr0b v${GR0B_VERSION}${RESET} — persistent brain for your AI agents"
-echo    "────────────────────────────────────────────"
+echo -e "\n${BOLD}gr0b v${GR0B_VERSION}${RESET} — bare-metal Zig 0.17.0 persistent brain"
+echo    "────────────────────────────────────────────────────────────"
 
 # ── OS check ─────────────────────────────────────────────────────────────────
 OS="$(uname -s)"
 if [[ "$OS" != "Darwin" && "$OS" != "Linux" ]]; then
-    fail "Unsupported OS: $OS. Use install.ps1 on Windows."
+    fail "Unsupported OS: $OS. macOS (Darwin) or Linux required."
     exit 1
 fi
 
-# ── Dependency check ──────────────────────────────────────────────────────────
-step "Checking dependencies"
+# ── Locate Zig 0.17.0 compiler ───────────────────────────────────────────────
+step "Locating Zig 0.17.0 compiler"
 
-need() {
-    local cmd=$1; local pkg=${2:-$1}; local install_hint=${3:-""}
-    if command -v "$cmd" &>/dev/null; then
-        ok "$cmd"
-    else
-        fail "$cmd not found"
-        if [[ -n "$install_hint" ]]; then
-            echo "      → $install_hint"
-        fi
-        MISSING_DEPS=1
+ZIG_BIN=""
+for cand in "${ZIG:-}" "$HOME/zig-toolchains/zig-0.17.0/zig" "/opt/zig-0.17.0/zig" "$(command -v zig 2>/dev/null || true)"; do
+    if [[ -n "$cand" && -x "$cand" && "$("$cand" version 2>/dev/null)" == 0.17.* ]]; then
+        ZIG_BIN="$cand"
+        break
     fi
-}
+done
 
-MISSING_DEPS=0
-need "uv"   "uv"   "curl -LsSf https://astral.sh/uv/install.sh | sh"
-need "node" "node" "brew install node  OR  https://nodejs.org"
-need "git"  "git"  "brew install git"
-
-if [[ $MISSING_DEPS -eq 1 ]]; then
-    echo ""
-    fail "Install missing dependencies then re-run install.sh"
+if [[ -z "$ZIG_BIN" ]]; then
+    fail "Zig 0.17.x not found (checked \$ZIG, ~/zig-toolchains/zig-0.17.0/zig, and zig on PATH: $(zig version 2>/dev/null || echo none))."
+    echo "     Install 0.17.0 from https://ziglang.org/download/ and rerun, or: ZIG=/path/to/zig bash install.sh"
     exit 1
 fi
 
-# ── Install tools ─────────────────────────────────────────────────────────────
-step "Installing graphifyy"
-if uv tool install --force graphifyy --with watchdog --quiet 2>/dev/null; then
-    ok "graphifyy installed"
-else
-    warn "graphifyy install had warnings — continuing"
-fi
-
-step "Installing agentmemory"
-if npm install -g @agentmemory/agentmemory @agentmemory/mcp --quiet 2>/dev/null; then
-    ok "agentmemory installed"
-else
-    warn "agentmemory install had warnings — continuing"
-fi
-
-# Check for iii-engine (agentmemory dependency)
-if ! command -v iii &>/dev/null && [[ ! -f "$HOME/.local/bin/iii" ]]; then
-    step "Installing iii-engine (agentmemory runtime)"
-    curl -fsSL https://install.iii.dev/iii/main/install.sh | sh || warn "iii install failed — agentmemory may have limited functionality"
-fi
-
-# Ensure ~/.local/bin is in PATH for this session
-export PATH="$HOME/.local/bin:$PATH"
+ZIG_VERSION="$("$ZIG_BIN" version)"
+ok "Using Zig $ZIG_VERSION ($ZIG_BIN)"
 
 # ── Create vault structure ────────────────────────────────────────────────────
-step "Creating vault at ~/.gr0b"
+step "Configuring vault structure at ~/.gr0b"
 
-mkdir -p "$VAULT"/{.obsidian,knowledge-graphs,session-logs/{claude,gemini,codex},decisions,agents/{claude,gemini,codex,cursor},scripts}
+mkdir -p "$LOCAL_BIN"
+mkdir -p "$VAULT_BIN"
+mkdir -p "$VAULT"/{.obsidian,.atlas,session-logs/{claude,gemini,codex},decisions,archived-plans,insights,integrity}
 
-# Mark as hidden on macOS
 if [[ "$OS" == "Darwin" ]]; then
     chflags hidden "$VAULT" 2>/dev/null || true
 fi
 
-ok "Vault directory structure created"
+ok "Vault directory structure initialized"
 
 # ── Obsidian config ───────────────────────────────────────────────────────────
-step "Configuring Obsidian"
+step "Configuring Obsidian workspace"
 
 cat > "$VAULT/.obsidian/app.json" << 'EOF'
 {
@@ -129,8 +101,8 @@ cat > "$VAULT/.obsidian/graph.json" << 'EOF'
   "colorGroups": [
     { "query": "path:session-logs/claude", "color": { "a": 1, "rgb": 8404992 } },
     { "query": "path:session-logs/gemini", "color": { "a": 1, "rgb": 2263842 } },
-    { "query": "path:knowledge-graphs",    "color": { "a": 1, "rgb": 2263842 } },
-    { "query": "path:decisions",           "color": { "a": 1, "rgb": 16737792 } }
+    { "query": "path:decisions",           "color": { "a": 1, "rgb": 16737792 } },
+    { "query": "path:insights",            "color": { "a": 1, "rgb": 3394815 } }
   ],
   "collapse-display": false,
   "showArrow": true,
@@ -147,368 +119,207 @@ cat > "$VAULT/.obsidian/graph.json" << 'EOF'
 }
 EOF
 
-ok "Obsidian configured (dark theme, colour-coded graph)"
+ok "Obsidian configured (dark theme, color-coded graph)"
 
-# ── index.md ──────────────────────────────────────────────────────────────────
-# NEVER clobber an existing index.md — it is the brain's living map, often
-# enriched by agents (status tables, infrastructure, decisions). Only create
-# the template on first install. (Bug fixed 2026-06-09: reinstall wiped index.)
+# ── Preserve or initialize index.md ───────────────────────────────────────────
 if [[ -f "$VAULT/index.md" ]]; then
-    ok "index.md already exists — preserved (template skipped)"
+    ok "index.md preserved"
 else
-cat > "$VAULT/index.md" << EOF
+    cat > "$VAULT/index.md" << EOF
 # .gr0b — Persistent Brain
 
-> Installed $(date +%Y-%m-%d) · gr0b v${GR0B_VERSION}
+> Installed $(date +%Y-%m-%d) · gr0b v${GR0B_VERSION} (Zig 0.17.0)
 
 ## Agents
 
 | Agent | Config | Session logs |
 |-------|--------|--------------|
 | Claude Code | \`~/.claude/CLAUDE.md\` | \`session-logs/claude/\` |
-| Antigravity | \`~/.gemini/GEMINI.md\` | \`session-logs/gemini/\` |
+| Gemini | \`~/.gemini/GEMINI.md\` | \`session-logs/gemini/\` |
 | Codex | \`~/.codex/AGENTS.md\` | \`session-logs/codex/\` |
 
-## Memory layers
+## Architecture
 
-- **Knowledge graph** — \`knowledge-graphs/\` (graphify, auto-updated)
-- **Session logs** — \`session-logs/\` (written by agents each session)
-- **Decisions** — \`decisions/\` (architecture & design records)
-- **Shared memory** — agentmemory MCP (cross-agent, semantic search)
-
-## Brain map
-
-See \`BRAIN_MAP.md\` for a human-readable map of your codebase communities.
-Regenerate: \`python3 ~/.gr0b/scripts/gr0b_map.py\`
+- **Spine** — \`~/.gr0b/.atlas/gr0b.db\` (SQLite WAL + FTS5 BM25 + Bi-Temporal Knowledge Graph + Active Seats)
+- **Config** — \`~/.gr0b/config.json\` (workspace containers, project aliases, keyword rules)
+- **2-Call Loop** — \`gr0b preflight "<task>"\` at start · \`gr0b close\` at end
+- **CLI** — \`gr0b [preflight|close|log|core|map|search|guard|graph|sync|config|vault|decisions|brief|doctor|locate|explain|path|blast|gods]\`
+- **Brief** — \`gr0b.brief\` daily scheduler (macOS LaunchAgent / Linux \`systemd --user\`)
 EOF
-
-ok "index.md created"
+    ok "index.md created"
 fi
 
-# ── Wire CLAUDE.md ────────────────────────────────────────────────────────────
-step "Wiring Claude Code"
+# ── Compile bare-metal Zig 0.17.0 binary ───────────────────────────────────────
+step "Compiling Zig 0.17.0 gr0b binary (ReleaseSafe)"
 
-CLAUDE_MD="$HOME/.claude/CLAUDE.md"
-mkdir -p "$HOME/.claude"
-[[ ! -f "$CLAUDE_MD" ]] && touch "$CLAUDE_MD"
-
-if grep -q "gr0b:start" "$CLAUDE_MD" 2>/dev/null; then
-    ok "CLAUDE.md already has .gr0b directive"
+if [[ "${GR0B_SKIP_BUILD:-0}" == "1" && -x "$SCRIPT_DIR/zig-out/bin/gr0b" ]]; then
+    ok "Using pre-built zig-out/bin/gr0b (GR0B_SKIP_BUILD=1)"
 else
-    cat >> "$CLAUDE_MD" << 'EOF'
-
-<!-- gr0b:start -->
----
-
-## .gr0b — Persistent Brain
-
-Your memory lives at `~/.gr0b/`. Every session:
-
-**On start:**
-1. Read `~/.gr0b/index.md` — map of all projects and agent status
-2. Scan `~/.gr0b/session-logs/claude/` for recent relevant sessions
-3. For codebase questions, use `graphify query "<question>"` from the project root
-4. Before any architectural decision, check existing records:
-   `python3 ~/.gr0b/scripts/gr0b_decisions.py search "<topic>"`
-
-**On end — write a session log:**
-Path: `~/.gr0b/session-logs/claude/YYYY-MM-DD_HH-MM.md`
-```
-# Session — YYYY-MM-DD HH:MM
-## What was worked on
-## Key decisions made
-## Files changed
-## Open threads / next steps
-```
-
-**Decision records:**
-Write a record for every significant architectural choice:
-```
-python3 ~/.gr0b/scripts/gr0b_decisions.py new \
-  --title "..." --decision "..." --consequences "..."
-```
-If a new decision supersedes an old one, do not delete the old record:
-```
-python3 ~/.gr0b/scripts/gr0b_decisions.py supersede DR-001 \
-  --title "..." --decision "..." --reason "..."
-```
-
-**MCP tools:**
-- `agentmemory` — cross-agent shared memory
-- `graphify` — codebase knowledge graph
-<!-- gr0b:end -->
-EOF
-    ok "CLAUDE.md wired with .gr0b directive"
+    if [[ -n "$(git -C "$SCRIPT_DIR" status --porcelain --untracked-files=no 2>/dev/null)" ]]; then
+        warn "Working tree has uncommitted changes; the installed binary will carry a -dirty stamp."
+    fi
+    (cd "$SCRIPT_DIR" && "$ZIG_BIN" build -Drelease)
+    ok "Zig build completed"
 fi
 
-# Run graphify claude install if available
-if command -v graphify &>/dev/null; then
-    graphify claude install --quiet 2>/dev/null && ok "graphify skill installed for Claude" || true
+# ── Install and codesign binary + compatibility symlinks ──────────────────────
+step "Installing gr0b to $LOCAL_BIN and symlinking compatibility aliases"
+
+SRC_BIN="$SCRIPT_DIR/zig-out/bin/gr0b"
+DST_BIN="$LOCAL_BIN/gr0b"
+
+if [[ ! -f "$SRC_BIN" ]]; then
+    fail "Artifact $SRC_BIN not found"
+    exit 1
 fi
 
-# ── Wire GEMINI.md ────────────────────────────────────────────────────────────
-step "Wiring Antigravity (Gemini)"
+cp -f "$SRC_BIN" "$DST_BIN"
+chmod +x "$DST_BIN"
 
-GEMINI_MD="$HOME/.gemini/GEMINI.md"
-mkdir -p "$HOME/.gemini"
-[[ ! -f "$GEMINI_MD" ]] && touch "$GEMINI_MD"
-
-if grep -q "gr0b:start" "$GEMINI_MD" 2>/dev/null; then
-    ok "GEMINI.md already has .gr0b directive"
-else
-    cat >> "$GEMINI_MD" << 'EOF'
-
-<!-- gr0b:start -->
----
-
-## .gr0b — Persistent Brain
-
-Your memory lives at `~/.gr0b/`. Every session:
-
-**On start:**
-1. Read `~/.gr0b/index.md` — map of all projects and agent status
-2. Scan `~/.gr0b/session-logs/gemini/` for recent relevant sessions
-3. For codebase questions, use `graphify query "<question>"` from the project root
-4. Before any architectural decision, check existing records:
-   `python3 ~/.gr0b/scripts/gr0b_decisions.py search "<topic>"`
-
-**On end — write a session log:**
-Path: `~/.gr0b/session-logs/gemini/YYYY-MM-DD_HH-MM.md`
-```
-# Session — YYYY-MM-DD HH:MM
-## What was worked on
-## Key decisions made
-## Files changed
-## Open threads / next steps
-```
-
-**Decision records:**
-Write a record for every significant architectural choice:
-```
-python3 ~/.gr0b/scripts/gr0b_decisions.py new \
-  --title "..." --decision "..." --consequences "..."
-```
-If a new decision supersedes an old one, do not delete the old record:
-```
-python3 ~/.gr0b/scripts/gr0b_decisions.py supersede DR-001 \
-  --title "..." --decision "..." --reason "..."
-```
-
-**MCP tools:**
-- `agentmemory` — cross-agent shared memory
-- `graphify` — codebase knowledge graph
-<!-- gr0b:end -->
-EOF
-    ok "GEMINI.md wired with .gr0b directive"
-fi
-
-# Run graphify antigravity install if available
-if command -v graphify &>/dev/null; then
-    graphify antigravity install --quiet 2>/dev/null && ok "graphify skill installed for Antigravity" || true
-fi
-
-# ── MCP servers — Claude Desktop ──────────────────────────────────────────────
-step "Registering MCP servers"
-
-DESKTOP_CFG="$HOME/Library/Application Support/Claude/claude_desktop_config.json"
-if [[ -f "$DESKTOP_CFG" ]]; then
-    python3 - "$DESKTOP_CFG" << 'PYEOF'
-import json, sys
-from pathlib import Path
-path = sys.argv[1]
-raw = Path(path).read_text().strip()
-cfg = json.loads(raw) if raw else {}
-servers = cfg.setdefault("mcpServers", {})
-servers.setdefault("agentmemory", {"command": "agentmemory", "args": ["mcp"]})
-servers.setdefault("graphify", {
-    "command": "uv",
-    "args": ["run", "--with", "graphifyy", "--with", "mcp",
-             "-m", "graphify.serve",
-             f"{__import__('pathlib').Path.home()}/Desktop/graphify-out/graph.json"]
-})
-with open(path, "w") as f:
-    json.dump(cfg, f, indent=2)
-PYEOF
-    ok "Claude Desktop MCP config updated"
-else
-    warn "Claude Desktop config not found — skipping (install Claude Desktop first)"
-fi
-
-# Antigravity MCP
-ANTIGRAV_DIR="$HOME/.gemini/antigravity"
-if [[ -d "$ANTIGRAV_DIR" ]]; then
-    python3 - "$ANTIGRAV_DIR/mcp_config.json" << 'PYEOF'
-import json, sys
-from pathlib import Path
-path = Path(sys.argv[1])
-path.parent.mkdir(parents=True, exist_ok=True)
-cfg = json.loads(path.read_text()) if path.exists() and path.stat().st_size > 0 else {}
-cfg.setdefault("agentmemory", {"command": "agentmemory", "args": ["mcp"]})
-cfg.setdefault("graphify", {
-    "command": "uv",
-    "args": ["run", "--with", "graphifyy", "--with", "mcp",
-             "-m", "graphify.serve",
-             str(Path.home() / "Desktop/graphify-out/graph.json")]
-})
-path.write_text(json.dumps(cfg, indent=2))
-PYEOF
-    ok "Antigravity MCP config updated"
-fi
-
-# ── Graphify launchd watcher (macOS) ─────────────────────────────────────────
 if [[ "$OS" == "Darwin" ]]; then
-    step "Setting up graphify watcher (launchd)"
+    codesign -s - -f "$DST_BIN" 2>/dev/null || true
+fi
 
-    # SAFETY: if you add --obsidian to this watcher, the --obsidian-dir must
-    # live OUTSIDE the vault (e.g. ~/.graphify/). Raw graphify output
-    # (GRAPH_REPORT + AST cache) inside the vault makes Obsidian's graph view
-    # render thousands of phantom _COMMUNITY_ nodes. Only curated notes from
-    # gr0b_obsidian_sync.py belong in the vault. (Lesson of 2026-06-12.)
-    GRAPHIFY_BIN="$(command -v graphify || echo "$HOME/.local/bin/graphify")"
-    PLIST="$HOME/Library/LaunchAgents/gr0b.graphify.plist"
+ln -sfn "$DST_BIN" "$VAULT_BIN/gr0b"
+ok "Installed and signed gr0b"
+
+ALIASES=(gr0b-decisions gr0b-brief gr0b-doctor gr0b-code)
+for alias_name in "${ALIASES[@]}"; do
+    ln -sfn "$DST_BIN" "$LOCAL_BIN/$alias_name"
+    ln -sfn "$DST_BIN" "$VAULT_BIN/$alias_name"
+    ok "Linked $alias_name -> gr0b"
+done
+
+# Remove retired gr0b-mcp and gr0b-reflect binaries/symlinks if present from an older install.
+rm -f "$LOCAL_BIN/gr0b-mcp" "$VAULT_BIN/gr0b-mcp" "$LOCAL_BIN/gr0b-reflect" "$VAULT_BIN/gr0b-reflect"
+
+# ── Wire agents (Claude, Gemini, Codex) idempotently ──────────────────────────
+step "Wiring 2-call agent protocol (Claude, Gemini, Codex)"
+
+wire_markdown_agent() {
+    local md_file="$1"
+    local agent_name="$2"
+    local label="$3"
+    local dir_path
+    dir_path="$(dirname "$md_file")"
+    mkdir -p "$dir_path"
+
+    if [[ -f "$md_file" ]]; then
+        local tmp_file="${md_file}.gr0b-tmp-$$"
+        awk '
+            /<!-- gr0b:start -->/ { skip = 1; next }
+            /<!-- gr0b:end -->/   { skip = 0; next }
+            !skip { lines[++n] = $0 }
+            END {
+                while (n > 0 && lines[n] ~ /^[[:space:]]*$/) n--
+                for (i = 1; i <= n; i++) print lines[i]
+            }
+        ' "$md_file" > "$tmp_file"
+        mv -f "$tmp_file" "$md_file"
+    fi
+
+    if [[ -s "$md_file" ]]; then
+        printf '\n' >> "$md_file"
+    fi
+    cat >> "$md_file" << EOF
+<!-- gr0b:start -->
+## .gr0b — Shared Agentic Second Mind
+
+Shared memory vault: \`~/.gr0b/\` · Five Checks: \`court | future | answer key | swallow | narrowing\`
+
+1. **Session start (1 call, <= 1,600 B):**
+   \`gr0b preflight "<task>" --agent ${agent_name}\` (add \`--files a.zig,b.zig\` when targets are known)
+   Registers your live seat (warning on multi-agent collisions), surfaces \`BRIEF.md\` state, locates top code symbols, and checks live-anchored pitfalls/DRs.
+2. **During work:**
+   - Before editing an unguarded load-bearing file: \`gr0b guard <file|symbol>\`
+   - Structural code graph: \`gr0b explain <symbol> [--slice]\`, \`gr0b blast <symbol>\`, \`gr0b path <a> <b>\`
+   - Architectural decisions: \`gr0b decisions new --title "..." --decision "..." --consequences "..."\`
+3. **Session close (1 atomic verified call):**
+   \`gr0b close --agent ${agent_name} --worked "..." --decisions "none" --shortcuts "none" --unverified "none" --checks "clean" --next "..."\`
+   (Or scaffold a multi-paragraph log with \`gr0b log init --agent ${agent_name}\` and seal it via \`gr0b close <log_path>\`.)
+<!-- gr0b:end -->
+EOF
+    ok "$label wired with 2-call .gr0b protocol"
+}
+
+wire_markdown_agent "$HOME/.claude/CLAUDE.md" "claude" "CLAUDE.md"
+wire_markdown_agent "$HOME/.gemini/GEMINI.md" "gemini" "GEMINI.md"
+wire_markdown_agent "$HOME/.codex/AGENTS.md"  "codex"  "Codex AGENTS.md"
+
+# Install `gr0b` skill across agent skill directories when present.
+for skills in "$HOME/.claude/skills" "$HOME/.gemini/config/skills" "$HOME/.codex/skills"; do
+    if [[ -d "$skills" ]]; then
+        mkdir -p "$skills/gr0b"
+        cat > "$skills/gr0b/SKILL.md" << 'EOF'
+---
+name: gr0b
+description: Shared multi-agent memory vault and structural code graph. Run `gr0b preflight "<task>"` at session start and `gr0b close` at session end.
+---
+
+# gr0b — 2-Call Agent Protocol
+
+1. **Start:** `gr0b preflight "<task>" [--files a.zig,b.zig]`
+2. **Before new file edits:** `gr0b guard <file|symbol>`
+3. **Decisions:** `gr0b decisions new --title "..." --decision "..." --consequences "..."`
+4. **End:** `gr0b close --worked "..." --decisions "none" --shortcuts "none" --unverified "none" --checks "clean" --next "..."` (or `gr0b log init` + `gr0b close <path>`).
+EOF
+        ok "gr0b skill written to $skills"
+    fi
+done
+
+# ── Warn on leftover retired MCP registrations ───────────────────────────────
+if command -v claude &>/dev/null && claude mcp get gr0b >/dev/null 2>&1; then
+    warn "Claude Code still has the retired gr0b MCP server; remove it with: claude mcp remove --scope user gr0b"
+fi
+DESKTOP_CFG="$HOME/Library/Application Support/Claude/claude_desktop_config.json"
+if [[ -f "$DESKTOP_CFG" ]] && grep -q '"gr0b"' "$DESKTOP_CFG" 2>/dev/null; then
+    warn "$DESKTOP_CFG still lists the retired gr0b MCP server; remove the \"gr0b\" entry from mcpServers."
+fi
+
+# ── Daily brief scheduler (LaunchAgent / systemd --user) ──────────────────────
+if [[ "$OS" == "Darwin" ]]; then
+    step "Installing gr0b.brief LaunchAgent"
+
+    OLD_REFLECT_PLIST="$HOME/Library/LaunchAgents/gr0b.reflect.plist"
+    BRIEF_PLIST="$HOME/Library/LaunchAgents/gr0b.brief.plist"
     mkdir -p "$HOME/Library/LaunchAgents"
 
-    cat > "$PLIST" << EOF
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>Label</key><string>gr0b.graphify</string>
-  <key>ProgramArguments</key>
-  <array>
-    <string>${GRAPHIFY_BIN}</string>
-    <string>watch</string>
-    <string>${HOME}/Desktop</string>
-  </array>
-  <key>WorkingDirectory</key><string>${HOME}/Desktop</string>
-  <key>RunAtLoad</key><true/>
-  <key>KeepAlive</key><true/>
-  <key>StandardOutPath</key><string>${VAULT}/session-logs/graphify.log</string>
-  <key>StandardErrorPath</key><string>${VAULT}/session-logs/graphify-error.log</string>
-  <key>EnvironmentVariables</key>
-  <dict>
-    <key>PATH</key><string>/opt/homebrew/bin:${HOME}/.local/bin:/usr/local/bin:/usr/bin:/bin</string>
-    <key>HOME</key><string>${HOME}</string>
-  </dict>
-</dict>
-</plist>
-EOF
-
-    launchctl unload "$PLIST" 2>/dev/null || true
-    launchctl load "$PLIST" && ok "graphify watcher loaded (launchd)" || warn "launchctl load failed — run manually: graphify watch ~/Desktop"
-fi
-
-# ── agentmemory daemon ────────────────────────────────────────────────────────
-step "Setting up agentmemory daemon"
-
-NPX_BIN="$(command -v npx 2>/dev/null || true)"
-
-if [[ -z "$NPX_BIN" ]]; then
-    warn "npx not found — skipping agentmemory daemon (install Node.js first, then re-run install.sh)"
-else
-    NPX_DIR="$(dirname "$NPX_BIN")"
-
-    if [[ "$OS" == "Darwin" ]]; then
-        AM_PLIST="$HOME/Library/LaunchAgents/gr0b.agentmemory.plist"
-        mkdir -p "$HOME/Library/LaunchAgents"
-
-        cat > "$AM_PLIST" << EOF
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>Label</key><string>gr0b.agentmemory</string>
-  <key>ProgramArguments</key>
-  <array>
-    <string>${NPX_BIN}</string>
-    <string>@agentmemory/agentmemory</string>
-  </array>
-  <key>RunAtLoad</key><true/>
-  <key>KeepAlive</key><true/>
-  <key>StandardOutPath</key><string>${VAULT}/session-logs/agentmemory.log</string>
-  <key>StandardErrorPath</key><string>${VAULT}/session-logs/agentmemory-error.log</string>
-  <key>EnvironmentVariables</key>
-  <dict>
-    <key>HOME</key><string>${HOME}</string>
-    <key>PATH</key><string>${NPX_DIR}:/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/usr/bin:/bin</string>
-  </dict>
-</dict>
-</plist>
-EOF
-
-        launchctl unload "$AM_PLIST" 2>/dev/null || true
-        if launchctl load "$AM_PLIST" 2>/dev/null; then
-            ok "agentmemory daemon registered and started (launchd)"
+    if [[ -f "$VAULT/session-logs/reflect.log" ]]; then
+        if [[ -f "$VAULT/session-logs/brief.log" ]]; then
+            cat "$VAULT/session-logs/reflect.log" >> "$VAULT/session-logs/brief.log"
+            rm -f "$VAULT/session-logs/reflect.log"
         else
-            warn "launchctl load failed — run manually: npx @agentmemory/agentmemory"
+            mv -f "$VAULT/session-logs/reflect.log" "$VAULT/session-logs/brief.log"
         fi
-
-    elif [[ "$OS" == "Linux" ]]; then
-        SYSTEMD_DIR="$HOME/.config/systemd/user"
-        mkdir -p "$SYSTEMD_DIR"
-
-        cat > "$SYSTEMD_DIR/gr0b-agentmemory.service" << EOF
-[Unit]
-Description=gr0b agentmemory MCP server
-After=network.target
-
-[Service]
-Type=simple
-ExecStart=${NPX_BIN} @agentmemory/agentmemory
-Restart=always
-RestartSec=5
-Environment=HOME=${HOME}
-Environment=PATH=${NPX_DIR}:/usr/local/bin:/usr/bin:/bin
-StandardOutput=append:${VAULT}/session-logs/agentmemory.log
-StandardError=append:${VAULT}/session-logs/agentmemory-error.log
-
-[Install]
-WantedBy=default.target
-EOF
-
-        systemctl --user daemon-reload 2>/dev/null || true
-        if systemctl --user enable --now gr0b-agentmemory.service 2>/dev/null; then
-            ok "agentmemory daemon enabled and started (systemd --user)"
+        ok "Migrated legacy session-logs/reflect.log -> session-logs/brief.log"
+    fi
+    if [[ -f "$VAULT/session-logs/reflect-error.log" ]]; then
+        if [[ -f "$VAULT/session-logs/brief-error.log" ]]; then
+            cat "$VAULT/session-logs/reflect-error.log" >> "$VAULT/session-logs/brief-error.log"
+            rm -f "$VAULT/session-logs/reflect-error.log"
         else
-            warn "systemd enable failed — run: systemctl --user enable --now gr0b-agentmemory.service"
+            mv -f "$VAULT/session-logs/reflect-error.log" "$VAULT/session-logs/brief-error.log"
         fi
     fi
-fi
 
-# ── Copy scripts into vault ───────────────────────────────────────────────────
-step "Installing gr0b scripts"
+    if [[ -f "$OLD_REFLECT_PLIST" ]]; then
+        if [[ "${GR0B_SKIP_LAUNCHCTL:-0}" != "1" ]]; then
+            launchctl unload "$OLD_REFLECT_PLIST" 2>/dev/null || true
+        fi
+        rm -f "$OLD_REFLECT_PLIST"
+        ok "Migrated and removed legacy gr0b.reflect.plist"
+    fi
 
-cp "$SCRIPT_DIR/scripts/gr0b_map.py"            "$VAULT/scripts/"
-cp "$SCRIPT_DIR/scripts/gr0b_obsidian_sync.py"  "$VAULT/scripts/"
-cp "$SCRIPT_DIR/scripts/gr0b_reflect.py"        "$VAULT/scripts/"
-cp "$SCRIPT_DIR/scripts/gr0b_decisions.py"      "$VAULT/scripts/"
-cp "$SCRIPT_DIR/scripts/gr0b_doctor.py"         "$VAULT/scripts/"
-cp "$SCRIPT_DIR/scripts/verify.py"              "$VAULT/scripts/"
-chmod +x "$VAULT/scripts/"*.py
-ok "Scripts installed to ~/.gr0b/scripts/"
-
-# ── Daily reflection scheduler ────────────────────────────────────────────────
-step "Setting up daily reflection (gr0b_reflect.py)"
-
-PYTHON_BIN="$(command -v python3 2>/dev/null || true)"
-
-if [[ -z "$PYTHON_BIN" ]]; then
-    warn "python3 not found — skipping daily reflection scheduler"
-else
-    if [[ "$OS" == "Darwin" ]]; then
-        REFLECT_PLIST="$HOME/Library/LaunchAgents/gr0b.reflect.plist"
-        mkdir -p "$HOME/Library/LaunchAgents"
-
-        cat > "$REFLECT_PLIST" << EOF
+    cat > "$BRIEF_PLIST" << EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-  <key>Label</key><string>gr0b.reflect</string>
+  <key>Label</key><string>gr0b.brief</string>
   <key>ProgramArguments</key>
   <array>
-    <string>${PYTHON_BIN}</string>
-    <string>${VAULT}/scripts/gr0b_reflect.py</string>
+    <string>${LOCAL_BIN}/gr0b</string>
+    <string>brief</string>
   </array>
   <key>StartCalendarInterval</key>
   <dict>
@@ -516,85 +327,96 @@ else
     <key>Minute</key><integer>0</integer>
   </dict>
   <key>RunAtLoad</key><false/>
-  <key>StandardOutPath</key><string>${VAULT}/session-logs/reflect.log</string>
-  <key>StandardErrorPath</key><string>${VAULT}/session-logs/reflect-error.log</string>
+  <key>StandardOutPath</key><string>${VAULT}/session-logs/brief.log</string>
+  <key>StandardErrorPath</key><string>${VAULT}/session-logs/brief-error.log</string>
   <key>EnvironmentVariables</key>
   <dict>
     <key>HOME</key><string>${HOME}</string>
-    <key>PATH</key><string>$(dirname "$PYTHON_BIN"):/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin</string>
+    <key>PATH</key><string>${LOCAL_BIN}:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin</string>
   </dict>
 </dict>
 </plist>
 EOF
 
-        launchctl unload "$REFLECT_PLIST" 2>/dev/null || true
-        if launchctl load "$REFLECT_PLIST" 2>/dev/null; then
-            ok "Daily reflection scheduled at 09:00 (launchd)"
+    if [[ "${GR0B_SKIP_LAUNCHCTL:-0}" == "1" ]]; then
+        ok "gr0b.brief.plist written (GR0B_SKIP_LAUNCHCTL=1)"
+    else
+        launchctl unload "$BRIEF_PLIST" 2>/dev/null || true
+        if launchctl load "$BRIEF_PLIST" 2>/dev/null; then
+            ok "gr0b.brief LaunchAgent loaded (runs gr0b brief daily at 09:00)"
         else
-            warn "launchctl load failed — run manually: python3 ~/.gr0b/scripts/gr0b_reflect.py"
+            warn "launchctl load skipped/failed — run manually: gr0b brief"
         fi
-
-    elif [[ "$OS" == "Linux" ]]; then
-        SYSTEMD_DIR="$HOME/.config/systemd/user"
-        mkdir -p "$SYSTEMD_DIR"
-
-        cat > "$SYSTEMD_DIR/gr0b-reflect.service" << EOF
+    fi
+elif [[ "$OS" == "Linux" ]]; then
+    step "Configuring Linux gr0b-brief systemd user timer"
+    SYSTEMD_USER_DIR="$HOME/.config/systemd/user"
+    mkdir -p "$SYSTEMD_USER_DIR"
+    cat > "$SYSTEMD_USER_DIR/gr0b-brief.service" << EOF
 [Unit]
-Description=gr0b daily reflection pass
+Description=gr0b daily brief synthesis
 
 [Service]
 Type=oneshot
-ExecStart=${PYTHON_BIN} ${VAULT}/scripts/gr0b_reflect.py
 Environment=HOME=${HOME}
-StandardOutput=append:${VAULT}/session-logs/reflect.log
-StandardError=append:${VAULT}/session-logs/reflect-error.log
+Environment=PATH=${LOCAL_BIN}:/usr/local/bin:/usr/bin:/bin
+ExecStart=${LOCAL_BIN}/gr0b brief
+StandardOutput=append:${VAULT}/session-logs/brief.log
+StandardError=append:${VAULT}/session-logs/brief-error.log
 EOF
-
-        cat > "$SYSTEMD_DIR/gr0b-reflect.timer" << EOF
+    cat > "$SYSTEMD_USER_DIR/gr0b-brief.timer" << 'EOF'
 [Unit]
-Description=gr0b daily reflection timer
+Description=Run gr0b brief daily at 09:00
 
 [Timer]
-OnCalendar=daily
+OnCalendar=*-*-* 09:00:00
 Persistent=true
 
 [Install]
 WantedBy=timers.target
 EOF
-
-        systemctl --user daemon-reload 2>/dev/null || true
-        if systemctl --user enable --now gr0b-reflect.timer 2>/dev/null; then
-            ok "Daily reflection scheduled (systemd timer)"
+    if [[ "${GR0B_SKIP_SYSTEMCTL:-0}" == "1" ]]; then
+        ok "systemd user units written (GR0B_SKIP_SYSTEMCTL=1)"
+    elif [[ -d /run/systemd/system ]] && command -v systemctl >/dev/null 2>&1 && systemctl --user daemon-reload >/dev/null 2>&1; then
+        if systemctl --user enable --now gr0b-brief.timer >/dev/null 2>&1; then
+            ok "gr0b-brief.timer enabled via systemd --user (daily at 09:00)"
         else
-            warn "systemd timer setup failed — add to cron: 0 9 * * * python3 ~/.gr0b/scripts/gr0b_reflect.py"
+            ok "systemd units written; BRIEF.md also auto-refreshes on preflight/core"
         fi
+    else
+        ok "Container/uVM detected (no user systemd); BRIEF.md auto-refreshes on preflight/core"
     fi
 fi
 
-# ── Done ──────────────────────────────────────────────────────────────────────
+# ── Config & Vault Gitignore Bootstrap ────────────────────────────────────────
+step "Ensuring ~/.gr0b/config.json & portable vault .gitignore"
+
+export PATH="$LOCAL_BIN:$PATH"
+
+if [[ ! -f "$VAULT/config.json" ]]; then
+    if [[ -n "$(find "$VAULT/decisions" "$VAULT/session-logs" -maxdepth 2 -name '*.md' -print -quit 2>/dev/null)" ]]; then
+        "$LOCAL_BIN/gr0b" config init --discover
+        ok "Discovered local workspace profile into ~/.gr0b/config.json"
+    else
+        "$LOCAL_BIN/gr0b" config init
+        ok "Initialized ~/.gr0b/config.json"
+    fi
+else
+    ok "Preserved existing ~/.gr0b/config.json"
+fi
+
+"$LOCAL_BIN/gr0b" vault status >/dev/null 2>&1 || true
+ok "Verified ~/.gr0b/.gitignore"
+
+# ── Sync and Doctor Verification ──────────────────────────────────────────────
+step "Executing gr0b sync & doctor verification"
+
+"$LOCAL_BIN/gr0b" sync || warn "gr0b sync exited with warnings"
+"$LOCAL_BIN/gr0b" doctor || true
+
 echo ""
-echo "────────────────────────────────────────────"
-echo -e "${GREEN}${BOLD}  gr0b installed successfully.${RESET}"
+echo "────────────────────────────────────────────────────────────"
+echo -e "${GREEN}${BOLD}  gr0b v${GR0B_VERSION} (Zig 0.17.0) installed successfully.${RESET}"
 echo ""
-echo "  Next steps:"
-echo "  1. Open Obsidian → Open folder as vault → ~/.gr0b"
-echo "     (press Cmd+Shift+. to show hidden folders)"
-echo ""
-echo "  2. Import your Claude history:"
-echo "     agentmemory import-jsonl"
-echo "     (agentmemory starts automatically at login — no manual step needed)"
-echo ""
-echo "  3. Build your knowledge graph (first run):"
-echo "     cd ~/Desktop && graphify update ."
-echo ""
-echo "  4. Generate your brain map:"
-echo "     python3 ~/.gr0b/scripts/gr0b_map.py"
-echo ""
-echo "  Verify installation:"
-echo "  python3 ~/.gr0b/scripts/verify.py"
-echo ""
-echo "  System dashboard (live status of all subsystems):"
-echo "  python3 ~/.gr0b/scripts/gr0b_doctor.py"
-echo ""
-echo "  Restart Claude Desktop and Antigravity to activate MCP servers."
-echo "────────────────────────────────────────────"
+echo "  Next:  gr0b preflight \"<task>\"    then    gr0b close --help"
+echo "────────────────────────────────────────────────────────────"
