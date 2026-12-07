@@ -1,9 +1,20 @@
 # gr0b
 
+[![CI](https://github.com/gke0op/gr0b/actions/workflows/ci.yml/badge.svg)](https://github.com/gke0op/gr0b/actions/workflows/ci.yml)
+![Zig 0.17.0](https://img.shields.io/badge/zig-0.17.0-f7a41d?style=flat-square)
+![v0.4.0](https://img.shields.io/badge/version-v0.4.0-blue?style=flat-square)
+![License: MIT](https://img.shields.io/badge/license-MIT-green?style=flat-square)
+
 Shared persistent memory (`~/.gr0b`) and structural code graph (`<repo>/.atlas/code.db`) for AI coding agents. Claude Code, Gemini, and Codex share one vault through a single Zig 0.17.0 binary, `gr0b`.
 
 - **Vault (`~/.gr0b`):** SHA-256 verified session logs, decision records (`DR-NNN`), pitfalls, integrity scars, and live multi-agent seats indexed in `~/.gr0b/.atlas/gr0b.db` (SQLite WAL + FTS5 BM25 + bi-temporal knowledge graph).
 - **Code graph (`<repo>/.atlas/code.db`):** native Zig 0.17 `std.zig.Ast` extractor plus Python, Rust, TypeScript, Go, and C symbol/call/import indexing, Personalized PageRank issue localization (`locate`), blast radius (`blast`), shortest call paths (`path`), and hub-penalized communities (`gods`). No LLM or embedding model required.
+
+## Measured Retrieval & Indexing
+
+- **Issue localization (`locate`):** On **407 unseen SWE-bench Verified issues**, the target file lands in the top 5 for **82%** of issues and a fixed function lands in the top 10 for **59%**; callee lines raise gold-function coverage anywhere in the output to **64%** (+136 chars).
+- **Static call-graph recall (vs. runtime test traces):** Python stdlib (12 suites) **66.1%** recall (**74.1%** excl. implicit dunders; **10.6%** never observed); `sympy` (6 test modules) **39.0%** (**59.3%** excl. implicit dunders).
+- **Indexing speed (`ReleaseSafe`):** `sympy`, `pandas`, and `transformers` (1.4k–2.2k files, up to 360k call sites) index in **3–4 s** with **300–560 MB** peak memory. Full methodology and breakdowns live in [`docs/PYTHON_GRAPH.md`](docs/PYTHON_GRAPH.md).
 
 ## Requirements
 
